@@ -73,6 +73,8 @@ main { max-width: 760px; margin: 0 auto; padding: 16px; }
   background: var(--superficie); box-shadow: var(--sombra); cursor: pointer;
 }
 .tarjeta.destacada { border: 2px solid var(--primario); }
+.tarjeta.juego strong { font-size: 21px; }
+.tarjeta .estado { font-size: 14px; font-weight: 600; color: var(--primario); }
 .chico { font-size: 14px; color: var(--texto-2); font-weight: normal; }
 .centro { text-align: center; }
 .progreso { display: block; height: 6px; margin-top: 6px; border-radius: 3px; background: var(--borde); overflow: hidden; }

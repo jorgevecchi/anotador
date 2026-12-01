@@ -93,15 +93,15 @@ const JUEGOS = {
     descripcion: "cartas · 6 rondas",
     tipo: "rondas",
     maxJugadores: 10,
-    negativos: true,
+    negativos: false,
     config: { rondas: 6 },
     ajustes: [
       { campo: "rondas", texto: "Cantidad de rondas", tipo: "paso", min: 1, max: 20, paso: 1 },
     ],
-    validar: () => null,
+    validar: v => (v < 0 ? "No puede ser negativo." : null),
     reglas: c => [
       `Se juegan ${c.rondas} rondas.`,
-      "En cada ronda se anotan los puntos de cada jugador (pueden ser negativos con el botón ±).",
+      "En cada ronda se anotan los puntos de cada jugador.",
       `Al final se suman las ${c.rondas} rondas y gana el que más suma.`,
     ],
   },

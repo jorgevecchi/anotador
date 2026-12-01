@@ -335,40 +335,64 @@ function encabezado(titulo, { volver = null, acciones = "" } = {}) {
 }
 
 function mostrar() {
-  const [ruta, arg] = location.hash.replace(/^#\/?/, "").split("/");
+  const [ruta, ...args] = location.hash.replace(/^#\/?/, "").split("/");
   window.scrollTo(0, 0);
-  ({ "": inicio, nueva, partida: pantallaPartida, resultado, historial, reglas, torneo: pantallaTorneo, usuarios, datos: pantallaDatos }[ruta] || inicio)(arg);
+  ({ "": inicio, juego: pantallaJuego, nueva, partida: pantallaPartida, resultado, historial, reglas, torneo: pantallaTorneo,
+    usuarios, datos: pantallaDatos }[ruta] || inicio)(...args);
 }
 
 window.addEventListener("hashchange", mostrar);
 
 // ------------------------------------------------------------------ inicio
+// Lo que está en curso de un juego: la partida suelta y el torneo.
+function enCursoDe(k) {
+  const t = datos.torneo && datos.torneo.juego === k ? datos.torneo : null;
+  const p = datos.partida && datos.partida.juego === k && !(t && datos.partida.torneo === t.id) ? datos.partida : null;
+  return { p, t };
+}
+
 function inicio() {
   encabezado("Anotador");
-  const p = datos.partida;
-  const t = datos.torneo;
   $pantalla.innerHTML = `
+    <h2 class="seccion">¿A qué juegan?</h2>
+    ${Object.entries(JUEGOS).map(([k, j]) => {
+      const { p, t } = enCursoDe(k);
+      const estado = [p ? "partida empezada" : "", t ? `torneo en curso (${textoPartidas(t)})` : ""].filter(Boolean).join(" · ");
+      return `<button class="tarjeta juego ${estado ? "destacada" : ""}" data-ir="juego/${k}">
+        <strong>${esc(j.nombre)}</strong><span class="chico">${esc(j.descripcion)}</span>
+        ${estado ? `<span class="estado">▶ ${esc(estado)}</span>` : ""}</button>`;
+    }).join("")}
+    <h2 class="seccion">Más</h2>
+    <button class="boton grande con-avatares" data-ir="usuarios"><span>Usuarios</span>
+      <span class="pila">${datos.usuarios.slice(0, 5).map(u => avatar(u.nombre, "chico")).join("")}</span></button>
+    <button class="boton grande" data-ir="historial">Historial y estadísticas</button>
+    <button class="boton grande" data-ir="datos">Pasar datos a otro teléfono</button>`;
+  $pantalla.querySelectorAll("[data-ir]").forEach(b => b.onclick = () => ir(b.dataset.ir));
+}
+
+function pantallaJuego(k) {
+  const j = JUEGOS[k];
+  if (!j) return ir("");
+  encabezado(j.nombre, { volver: "" });
+  const { p, t } = enCursoDe(k);
+  $pantalla.innerHTML = `
+    ${p ? `<button class="tarjeta destacada" data-ir="partida">
+      <span class="chico">Continuar partida empezada</span>
+      <strong>${p.jugadores.map(esc).join(" · ")}</strong>
+      <span class="chico">Empezó ${fecha(p.inicio)}</span>
+      <span class="progreso"><span style="width:${Math.round(progreso(p) * 100)}%"></span></span>
+    </button>` : ""}
     ${t ? `<button class="tarjeta destacada" data-ir="torneo">
-      <span class="chico">Torneo en curso · ${esc(JUEGOS[t.juego].nombre)}</span>
+      <span class="chico">Continuar torneo en curso</span>
       <strong>🏆 ${esc(textoPartidas(t))}</strong>
       <span>${t.jugadores.map(esc).join(" · ")}</span>
     </button>` : ""}
-    ${p && !(t && p.torneo === t.id) ? `<button class="tarjeta destacada" data-ir="partida">
-      <span class="chico">Continuar partida</span>
-      <strong>${esc(JUEGOS[p.juego].nombre)}</strong>
-      <span>${p.jugadores.map(esc).join(" · ")}</span>
-      <span class="progreso"><span style="width:${Math.round(progreso(p) * 100)}%"></span></span>
-    </button>` : ""}
-    <button class="boton primario grande" data-ir="nueva">Nueva partida</button>
-    <button class="boton grande" data-ir="nueva/torneo">Nuevo torneo</button>
-    <button class="boton grande" data-ir="historial">Historial y estadísticas</button>
-    <button class="boton grande con-avatares" data-ir="usuarios"><span>Usuarios</span>
-      <span class="pila">${datos.usuarios.slice(0, 5).map(u => avatar(u.nombre, "chico")).join("")}</span></button>
-    <button class="boton grande" data-ir="datos">Pasar datos a otro teléfono</button>
-    <h2 class="seccion">Juegos</h2>
-    ${Object.entries(JUEGOS).map(([k, j]) => `
-      <button class="tarjeta" data-ir="reglas/${k}"><strong>${esc(j.nombre)}</strong><span class="chico">${esc(j.descripcion)} · ver reglas</span></button>`).join("")}`;
+    <button class="boton primario grande" data-ir="nueva/${k}">Nueva partida</button>
+    <button class="boton grande" data-ir="nueva/${k}/torneo">Nuevo torneo</button>
+    <button class="boton grande" data-ir="reglas/${k}">Reglas</button>
+    <button class="boton grande" id="historial-juego">Historial de ${esc(j.nombre)}</button>`;
   $pantalla.querySelectorAll("[data-ir]").forEach(b => b.onclick = () => ir(b.dataset.ir));
+  document.getElementById("historial-juego").onclick = () => { juegoHistorial = k; ir("historial"); };
 }
 
 // ------------------------------------------------------------------ nueva partida / nuevo torneo
@@ -398,13 +422,13 @@ function ajustesHTML(juego, config) {
     : `<div class="ajuste columna"><span>${esc(x.texto)}</span>${opcion("config", x.campo, config[x.campo], x.opciones)}</div>`).join("")}</div>`;
 }
 
-function nueva(modo) {
+function nueva(k, modo) {
+  if (!JUEGOS[k]) return ir("");
   const esTorneo = modo === "torneo";
-  if (!borrador || borrador.torneo !== esTorneo) {
-    const juego = datos.partida?.juego || Object.keys(JUEGOS)[0];
-    borrador = { torneo: esTorneo, juego, jugadores: [], reglas: { ...datos.reglasTorneo }, config: configDe(juego) };
+  if (!borrador || borrador.torneo !== esTorneo || borrador.juego !== k) {
+    borrador = { torneo: esTorneo, juego: k, jugadores: [], reglas: { ...datos.reglasTorneo }, config: configDe(k) };
   }
-  encabezado(esTorneo ? "Nuevo torneo" : "Nueva partida", { volver: "" });
+  encabezado(`${esTorneo ? "Nuevo torneo" : "Nueva partida"} · ${JUEGOS[k].nombre}`, { volver: `juego/${k}` });
   const b = borrador;
   const r = b.reglas;
   const juego = JUEGOS[b.juego];
@@ -413,9 +437,6 @@ function nueva(modo) {
   const sugeridos = datos.usuarios.map(u => u.nombre).filter(n => !b.jugadores.includes(n))
     .sort((x, y) => orden(x) - orden(y) || x.localeCompare(y));
   $pantalla.innerHTML = `
-    <h2 class="seccion">Juego</h2>
-    <div class="chips">${Object.entries(JUEGOS).map(([k, j]) =>
-      `<button class="chip ${k === b.juego ? "elegido" : ""}" data-juego="${k}">${esc(j.nombre)}</button>`).join("")}</div>
     <h2 class="seccion">Jugadores <span class="chico">(en orden de juego, hasta ${juego.maxJugadores})</span></h2>
     <ol class="lista">${b.jugadores.map((n, i) => `<li>
       ${avatar(n)}<span>${esc(n)}</span>
@@ -443,7 +464,7 @@ function nueva(modo) {
     <button id="empezar" class="boton primario grande" ${b.jugadores.length >= (esTorneo ? 2 : 1) ? "" : "disabled"}>
       ${esTorneo ? "Empezar torneo" : "Empezar"}</button>`;
 
-  const otra = () => nueva(modo);
+  const otra = () => nueva(k, modo);
   const grupo = g => (g === "reglas" ? r : b.config);
   const agregar = nombre => {
     nombre = nombre.trim();
@@ -454,9 +475,6 @@ function nueva(modo) {
     b.jugadores.push(u.nombre);
     otra();
   };
-  $pantalla.querySelectorAll("[data-juego]").forEach(x => x.onclick = () => {
-    b.juego = x.dataset.juego; b.config = configDe(b.juego); otra();
-  });
   $pantalla.querySelectorAll("[data-reciente]").forEach(x => x.onclick = () => agregar(x.dataset.reciente));
   $pantalla.querySelectorAll("[data-quitar]").forEach(x => x.onclick = () => { b.jugadores.splice(+x.dataset.quitar, 1); otra(); });
   $pantalla.querySelectorAll("[data-subir]").forEach(x => x.onclick = () => {
@@ -526,7 +544,7 @@ function pantallaPartida() {
   const juego = JUEGOS[p.juego];
   const t = p.torneo ? buscarTorneo(p.torneo) : null;
   encabezado(t ? `${juego.nombre} · ${p.numero}${t.reglas.partidas ? `/${t.reglas.partidas}` : ""}` : juego.nombre, {
-    volver: t ? "torneo" : "",
+    volver: t ? "torneo" : `juego/${p.juego}`,
     acciones: `<button class="icono" id="deshacer" aria-label="Deshacer" ${p.movimientos.length ? "" : "disabled"}>↶</button>
                <button class="icono" id="ver-reglas" aria-label="Reglas">?</button>
                <button class="icono" id="borrar-partida" aria-label="Borrar partida">🗑</button>`,
@@ -552,7 +570,7 @@ function pantallaPartida() {
     })) return;
     datos.partida = null;
     guardar();
-    ir(t ? "torneo" : "");
+    ir(t ? "torneo" : `juego/${p.juego}`);
   };
 }
 
@@ -763,7 +781,7 @@ function pantallaTorneo(tid) {
   const tabla = tablaTorneo(t);
   const r = t.reglas;
   const partidaEnJuego = enCurso && datos.partida && datos.partida.torneo === t.id;
-  encabezado(`Torneo · ${JUEGOS[t.juego].nombre}`, { volver: enCurso ? "" : "historial" });
+  encabezado(`Torneo · ${JUEGOS[t.juego].nombre}`, { volver: enCurso ? `juego/${t.juego}` : "historial" });
   $pantalla.innerHTML = `
     ${t.fin ? `<div class="ganador"><div class="trofeo">🏆</div>
       <strong>${tabla.campeones.map(esc).join(" y ")}</strong>
@@ -805,7 +823,7 @@ function pantallaTorneo(tid) {
     })) return;
     if (partidaEnJuego) datos.partida = null;
     if (t.resultados.length) { finalizarTorneo(t); guardar(); ir("torneo/" + t.id); }
-    else { datos.torneo = null; guardar(); ir(""); }
+    else { datos.torneo = null; guardar(); ir(`juego/${t.juego}`); }
   });
 }
 
@@ -1089,7 +1107,7 @@ function reglas(juego) {
   const j = JUEGOS[juego] || JUEGOS.generala;
   const p = datos.partida;
   const enJuego = p && p.juego === juego;
-  encabezado(`Reglas · ${j.nombre}`, { volver: enJuego ? "partida" : "" });
+  encabezado(`Reglas · ${j.nombre}`, { volver: enJuego ? "partida" : `juego/${juego}` });
   const config = enJuego ? p.config : configDe(juego);
   $pantalla.innerHTML = `<ul class="reglas">${j.reglas(config).map(r => `<li>${esc(r)}</li>`).join("")}</ul>`;
 }
