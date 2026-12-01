@@ -126,6 +126,40 @@ table.stats tr.gana th { color: var(--lider); }
 table.stats tr.gana th::before { content: "🏆 "; }
 table.stats tr[data-id] { cursor: pointer; }
 
+/* avatares */
+.avatar {
+  display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0;
+  width: 36px; height: 36px; border-radius: 50%; object-fit: cover;
+  color: #fff; font-weight: 700; font-size: 17px; line-height: 1;
+}
+.avatar.con-emoji { font-size: 20px; }
+.avatar.mini { width: 24px; height: 24px; font-size: 12px; }
+.avatar.mini.con-emoji { font-size: 14px; }
+.avatar.chico { width: 30px; height: 30px; font-size: 14px; }
+.avatar.chico.con-emoji { font-size: 17px; }
+.avatar.grande { width: 48px; height: 48px; font-size: 21px; }
+.avatar.grande.con-emoji { font-size: 27px; }
+.avatar.enorme { width: 112px; height: 112px; font-size: 46px; }
+.avatar.enorme.con-emoji { font-size: 60px; }
+th.con-avatar { height: auto; padding-top: 6px; padding-bottom: 4px; }
+th.con-avatar .avatar { display: flex; margin: 0 auto 2px; }
+th.con-avatar span:last-child { display: block; overflow: hidden; text-overflow: ellipsis; }
+.chip.con-avatar { display: inline-flex; align-items: center; gap: 6px; padding-left: 5px; }
+.lista li .avatar { flex: none; margin-right: 4px; }
+.lista li span.chico { flex: none; padding-right: 4px; }
+.lista.usuarios li { cursor: pointer; padding: 8px 14px; gap: 10px; }
+.con-avatares { display: flex; align-items: center; justify-content: space-between; }
+.pila { display: flex; }
+.pila .avatar { margin-left: -8px; border: 2px solid var(--superficie); }
+.editor-avatar { display: flex; justify-content: center; margin: 4px 0 10px; }
+.fila-botones { display: flex; gap: 8px; justify-content: center; }
+.fila-botones .boton { width: auto; margin: 0 0 10px; display: inline-flex; align-items: center; cursor: pointer; }
+.color { width: 38px; height: 38px; border-radius: 50%; border: 3px solid transparent; cursor: pointer; }
+.color.elegido { border-color: var(--texto); }
+.emojis .chip { font-size: 20px; padding: 6px 10px; }
+.emojis .chip:first-child { font-size: 15px; }
+.hoja h3.seccion { margin-top: 14px; }
+
 /* juegos por rondas: total arriba, casillero en curso marcado */
 thead .fila-total th, thead .fila-total td {
   height: 40px; font-weight: 700; border-bottom: 2px solid var(--texto-2);
@@ -175,7 +209,7 @@ dialog::backdrop { background: rgba(0, 0, 0, .45); }
   display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px;
   min-height: 64px; border: 1px solid var(--borde); border-radius: 14px; background: var(--fondo); cursor: pointer;
 }
-.opcion strong { font-size: 22px; }
+.opcion strong { font-size: 28px; line-height: 1.1; }
 .opcion span { font-size: 13px; color: var(--texto-2); text-align: center; padding: 0 4px; }
 .opcion.elegido { border: 2px solid var(--primario); }
 .opcion.tachar strong { color: var(--peligro); }

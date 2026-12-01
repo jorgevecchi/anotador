@@ -20,7 +20,7 @@ const REGLAS_TORNEO = {
 
 // ------------------------------------------------------------------ datos
 function cargar() {
-  const base = { recientes: [], partida: null, historial: [], torneo: null, torneos: [], reglasTorneo: { ...REGLAS_TORNEO }, ajustes: {} };
+  const base = { recientes: [], usuarios: null, partida: null, historial: [], torneo: null, torneos: [], reglasTorneo: { ...REGLAS_TORNEO }, ajustes: {} };
   try {
     const d = JSON.parse(localStorage.getItem(CLAVE));
     if (d) return { ...base, ...d, reglasTorneo: { ...REGLAS_TORNEO, ...d.reglasTorneo } };
@@ -39,6 +39,58 @@ const id = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 6
 const fecha = iso => new Date(iso).toLocaleDateString("es-AR", { day: "2-digit", month: "2-digit", year: "2-digit" }) +
   " " + new Date(iso).toLocaleTimeString("es-AR", { hour: "2-digit", minute: "2-digit" });
 const num = x => (Number.isInteger(x) ? x.toLocaleString("es-AR") : x.toFixed(1).replace(".", ","));
+
+// ------------------------------------------------------------------ usuarios
+// Las partidas guardan los nombres; el usuario agrega la foto o el avatar.
+const COLORES = ["#1f7a4d", "#2e6fd8", "#c0392b", "#d4891c", "#8e44ad", "#16a085", "#d63384", "#5d6b64"];
+const EMOJIS = ["🐱", "🐶", "🦊", "🐻", "🐼", "🐸", "🦁", "🐯", "🐵", "🦄", "🐙", "🐧", "🌵", "⚽", "🎲", "🃏", "⭐", "🔥", "👑", "🍀"];
+
+const usuario = nombre => datos.usuarios.find(u => u.nombre.toLowerCase() === String(nombre).toLowerCase());
+
+function crearUsuario(nombre) {
+  const u = { id: id(), nombre, foto: null, emoji: "", color: COLORES[datos.usuarios.length % COLORES.length] };
+  datos.usuarios.push(u);
+  return u;
+}
+
+function avatar(nombre, tam = "") {
+  const u = usuario(nombre);
+  if (u && u.foto) return `<img class="avatar ${tam}" src="${u.foto}" alt="">`;
+  const color = u ? u.color : "#5d6b64";
+  const dentro = u && u.emoji ? u.emoji : esc(String(nombre).trim().charAt(0).toUpperCase() || "?");
+  return `<span class="avatar ${tam} ${u && u.emoji ? "con-emoji" : ""}" style="background:${color}">${dentro}</span>`;
+}
+
+// Cambia el nombre en todos lados: partidas, torneos e historial.
+function renombrar(viejo, nuevo) {
+  const cambiar = lista => lista && lista.forEach((n, i) => { if (n === viejo) lista[i] = nuevo; });
+  const p = datos.partida;
+  if (p) cambiar(p.jugadores);
+  for (const h of datos.historial) { cambiar(h.jugadores); if (h.partida !== p) cambiar(h.partida.jugadores); }
+  for (const t of [datos.torneo, ...datos.torneos].filter(Boolean)) {
+    cambiar(t.jugadores);
+    for (const r of t.resultados) if (viejo in r.totales) { r.totales[nuevo] = r.totales[viejo]; delete r.totales[viejo]; }
+  }
+  cambiar(datos.recientes);
+}
+
+// Achica la foto a un cuadrado de 160 px (para que entre en el teléfono sin ocupar lugar).
+function leerFoto(archivo) {
+  return new Promise((res, rej) => {
+    const url = URL.createObjectURL(archivo);
+    const img = new Image();
+    img.onload = () => {
+      const lado = Math.min(img.width, img.height);
+      const c = document.createElement("canvas");
+      c.width = c.height = 160;
+      c.getContext("2d").drawImage(img, (img.width - lado) / 2, (img.height - lado) / 2, lado, lado, 0, 0, 160, 160);
+      URL.revokeObjectURL(url);
+      res(c.toDataURL("image/jpeg", 0.82));
+    };
+    img.onerror = () => { URL.revokeObjectURL(url); rej(new Error("No se pudo leer la foto")); };
+    img.src = url;
+  });
+}
 
 const porRondas = juego => JUEGOS[juego].tipo === "rondas";
 const configDe = juego => ({ ...JUEGOS[juego].config, ...(datos.ajustes[juego] || {}) });
@@ -105,7 +157,7 @@ function planillaHTML(p, tu = null) {
   const totales = p.jugadores.map((_, j) => total(p, j));
   const lider = Math.max(...totales) > 0 ? ganadores(totales) : [];
   const col = j => (tu && j === tu.j ? "turno" : "");
-  const cab = `<th></th>${p.jugadores.map((n, j) => `<th class="${col(j)}">${esc(n)}</th>`).join("")}`;
+  const cab = `<th></th>${p.jugadores.map((n, j) => `<th class="${col(j)} con-avatar">${avatar(n, "chico")}<span>${esc(n)}</span></th>`).join("")}`;
   const filaTotal = th => `<tr class="fila-total"><${th}>Total</${th}>${totales.map((s, j) =>
     `<td class="${col(j)} ${lider.includes(j) ? "lider" : ""}">${num(s)}</td>`).join("")}</tr>`;
   const celda = (v, attrs, cls) => `<td class="${cls} ${v === 0 ? "tachado" : ""}" ${tu ? attrs : ""}>${
@@ -260,7 +312,7 @@ function encabezado(titulo, { volver = null, acciones = "" } = {}) {
 function mostrar() {
   const [ruta, arg] = location.hash.replace(/^#\/?/, "").split("/");
   window.scrollTo(0, 0);
-  ({ "": inicio, nueva, partida: pantallaPartida, resultado, historial, reglas, torneo: pantallaTorneo }[ruta] || inicio)(arg);
+  ({ "": inicio, nueva, partida: pantallaPartida, resultado, historial, reglas, torneo: pantallaTorneo, usuarios }[ruta] || inicio)(arg);
 }
 
 window.addEventListener("hashchange", mostrar);
@@ -285,6 +337,8 @@ function inicio() {
     <button class="boton primario grande" data-ir="nueva">Nueva partida</button>
     <button class="boton grande" data-ir="nueva/torneo">Nuevo torneo</button>
     <button class="boton grande" data-ir="historial">Historial y estadísticas</button>
+    <button class="boton grande con-avatares" data-ir="usuarios"><span>Usuarios</span>
+      <span class="pila">${datos.usuarios.slice(0, 5).map(u => avatar(u.nombre, "chico")).join("")}</span></button>
     <h2 class="seccion">Juegos</h2>
     ${Object.entries(JUEGOS).map(([k, j]) => `
       <button class="tarjeta" data-ir="reglas/${k}"><strong>${esc(j.nombre)}</strong><span class="chico">${esc(j.descripcion)} · ver reglas</span></button>`).join("")}`;
@@ -328,21 +382,25 @@ function nueva(modo) {
   const b = borrador;
   const r = b.reglas;
   const juego = JUEGOS[b.juego];
-  const sugeridos = datos.recientes.filter(n => !b.jugadores.includes(n));
+  // Usuarios para sumar: primero los que jugaron hace poco.
+  const orden = n => { const i = datos.recientes.indexOf(n); return i < 0 ? 999 : i; };
+  const sugeridos = datos.usuarios.map(u => u.nombre).filter(n => !b.jugadores.includes(n))
+    .sort((x, y) => orden(x) - orden(y) || x.localeCompare(y));
   $pantalla.innerHTML = `
     <h2 class="seccion">Juego</h2>
     <div class="chips">${Object.entries(JUEGOS).map(([k, j]) =>
       `<button class="chip ${k === b.juego ? "elegido" : ""}" data-juego="${k}">${esc(j.nombre)}</button>`).join("")}</div>
     <h2 class="seccion">Jugadores <span class="chico">(en orden de juego, hasta ${juego.maxJugadores})</span></h2>
     <ol class="lista">${b.jugadores.map((n, i) => `<li>
-      <span>${esc(n)}</span>
+      ${avatar(n)}<span>${esc(n)}</span>
       <button class="icono" data-subir="${i}" aria-label="Subir" ${i ? "" : "disabled"}>↑</button>
       <button class="icono" data-quitar="${i}" aria-label="Quitar">✕</button></li>`).join("") || `<li class="vacio">Todavía no hay jugadores</li>`}</ol>
+    ${sugeridos.length ? `<div class="chips">${sugeridos.map(n =>
+      `<button class="chip con-avatar" data-reciente="${esc(n)}">${avatar(n, "mini")}${esc(n)}</button>`).join("")}</div>` : ""}
     <form id="agregar" class="agregar">
-      <input id="nombre" placeholder="Nombre" maxlength="20" autocomplete="off" enterkeyhint="done">
+      <input id="nombre" placeholder="Nuevo jugador" maxlength="20" autocomplete="off" enterkeyhint="done">
       <button class="boton">Agregar</button>
     </form>
-    ${sugeridos.length ? `<div class="chips">${sugeridos.map(n => `<button class="chip" data-reciente="${esc(n)}">+ ${esc(n)}</button>`).join("")}</div>` : ""}
     ${ajustesHTML(b.juego, b.config)}
     ${esTorneo ? `
       <h2 class="seccion">Reglas del torneo</h2>
@@ -365,7 +423,9 @@ function nueva(modo) {
     nombre = nombre.trim();
     if (!nombre || b.jugadores.some(n => n.toLowerCase() === nombre.toLowerCase())) return;
     if (b.jugadores.length >= juego.maxJugadores) return;
-    b.jugadores.push(nombre);
+    const u = usuario(nombre) || crearUsuario(nombre);
+    guardar();
+    b.jugadores.push(u.nombre);
     otra();
   };
   $pantalla.querySelectorAll("[data-juego]").forEach(x => x.onclick = () => {
@@ -442,7 +502,8 @@ function pantallaPartida() {
   encabezado(t ? `${juego.nombre} · ${p.numero}${t.reglas.partidas ? `/${t.reglas.partidas}` : ""}` : juego.nombre, {
     volver: t ? "torneo" : "",
     acciones: `<button class="icono" id="deshacer" aria-label="Deshacer" ${p.movimientos.length ? "" : "disabled"}>↶</button>
-               <button class="icono" id="ver-reglas" aria-label="Reglas">?</button>`,
+               <button class="icono" id="ver-reglas" aria-label="Reglas">?</button>
+               <button class="icono" id="borrar-partida" aria-label="Borrar partida">🗑</button>`,
   });
   const tu = turno(p);
   const rondas = porRondas(p.juego);
@@ -457,6 +518,16 @@ function pantallaPartida() {
   $pantalla.querySelector("td.actual")?.scrollIntoView({ block: "nearest" });
   document.getElementById("deshacer").onclick = deshacer;
   document.getElementById("ver-reglas").onclick = () => ir(`reglas/${p.juego}`);
+  document.getElementById("borrar-partida").onclick = async () => {
+    if (!await confirmar({
+      titulo: "¿Borrar esta partida?",
+      texto: "Se pierde todo lo anotado y no va al historial." + (t ? " El torneo sigue: la partida se puede volver a jugar." : ""),
+      aceptar: "Borrar partida", peligro: true,
+    })) return;
+    datos.partida = null;
+    guardar();
+    ir(t ? "torneo" : "");
+  };
 }
 
 function anotar(cat, j) {
@@ -604,7 +675,7 @@ function resultado(hid) {
       <strong>${nombresGanadores.map(esc).join(" y ")}</strong>
       <span>${nombresGanadores.length > 1 ? "empataron" : "ganó"} con ${num(h.totales[h.ganadores[0]])} puntos</span>
     </div>
-    <ol class="lista posiciones">${orden.map(o => `<li class="${o.gana ? "gana" : ""}"><span>${esc(o.n)}</span><strong>${num(o.t)}</strong></li>`).join("")}</ol>
+    <ol class="lista posiciones">${orden.map(o => `<li class="${o.gana ? "gana" : ""}">${avatar(o.n)}<span>${esc(o.n)}</span><strong>${num(o.t)}</strong></li>`).join("")}</ol>
     <p class="chico centro">${esc(JUEGOS[h.juego].nombre)} · ${fecha(h.fin)}</p>
     ${principal}
     <button class="boton grande" id="compartir">Compartir</button>
@@ -759,6 +830,97 @@ function historial() {
   $pantalla.querySelectorAll("[data-torneo]").forEach(b => b.onclick = () => ir(`torneo/${b.dataset.torneo}`));
 }
 
+// ------------------------------------------------------------------ usuarios
+function usuarios() {
+  encabezado("Usuarios", { volver: "", acciones: `<button class="icono" id="nuevo-usuario" aria-label="Nuevo usuario">＋</button>` });
+  const lista = [...datos.usuarios].sort((a, b) => a.nombre.localeCompare(b.nombre));
+  $pantalla.innerHTML = lista.length ? `
+    <p class="chico">Sirven para todos los juegos. Tocá uno para cambiarle el nombre, la foto o el avatar.</p>
+    <ul class="lista usuarios">${lista.map(u => `<li data-u="${u.id}">${avatar(u.nombre, "grande")}<span>${esc(u.nombre)}</span><span class="chico">›</span></li>`).join("")}</ul>
+    <button class="boton primario grande" id="nuevo-abajo">Agregar usuario</button>`
+    : `<p class="vacio">Todavía no hay usuarios.</p><button class="boton primario grande" id="nuevo-abajo">Agregar usuario</button>`;
+  $pantalla.querySelectorAll("[data-u]").forEach(li => li.onclick = () => editarUsuario(li.dataset.u));
+  document.getElementById("nuevo-usuario").onclick = () => editarUsuario(null);
+  document.getElementById("nuevo-abajo").onclick = () => editarUsuario(null);
+}
+
+function editarUsuario(uid) {
+  const u = datos.usuarios.find(x => x.id === uid);
+  const e = u ? { ...u } : { nombre: "", foto: null, emoji: "", color: COLORES[datos.usuarios.length % COLORES.length] };
+  const vista = () => {
+    if (e.foto) return `<img class="avatar enorme" src="${e.foto}" alt="">`;
+    const dentro = e.emoji || esc(e.nombre.trim().charAt(0).toUpperCase() || "?");
+    return `<span class="avatar enorme ${e.emoji ? "con-emoji" : ""}" style="background:${e.color}">${dentro}</span>`;
+  };
+  abrirHoja(`
+    <h2>${u ? "Editar usuario" : "Nuevo usuario"}</h2>
+    <div class="editor-avatar" id="vista">${vista()}</div>
+    <div class="fila-botones">
+      <label class="boton">📷 Foto<input type="file" accept="image/*" id="foto" hidden></label>
+      <button type="button" class="boton" id="quitar-foto" ${e.foto ? "" : "hidden"}>Quitar foto</button>
+    </div>
+    <form id="form-usuario" class="agregar">
+      <input id="nombre-usuario" placeholder="Nombre" maxlength="20" autocomplete="off" value="${esc(e.nombre)}">
+    </form>
+    <p id="error-usuario" class="error" hidden></p>
+    <h3 class="seccion">Color</h3>
+    <div class="chips">${COLORES.map(c => `<button type="button" class="color ${c === e.color ? "elegido" : ""}" data-color="${c}" style="background:${c}" aria-label="Color"></button>`).join("")}</div>
+    <h3 class="seccion">Avatar <span class="chico">(si no hay foto)</span></h3>
+    <div class="chips emojis">
+      <button type="button" class="chip ${e.emoji ? "" : "elegido"}" data-emoji="">Inicial</button>
+      ${EMOJIS.map(x => `<button type="button" class="chip ${x === e.emoji ? "elegido" : ""}" data-emoji="${x}">${x}</button>`).join("")}
+    </div>
+    <div class="botones">
+      <button class="boton primario" id="guardar-usuario">Guardar</button>
+      ${u ? `<button class="boton peligro-texto" id="borrar-usuario">Borrar usuario</button>` : ""}
+      <button class="boton" data-cerrar>Cancelar</button>
+    </div>`, h => {
+    const refrescar = () => {
+      h.querySelector("#vista").innerHTML = vista();
+      h.querySelector("#quitar-foto").hidden = !e.foto;
+      h.querySelectorAll("[data-color]").forEach(b => b.classList.toggle("elegido", b.dataset.color === e.color));
+      h.querySelectorAll("[data-emoji]").forEach(b => b.classList.toggle("elegido", b.dataset.emoji === e.emoji));
+    };
+    const $n = h.querySelector("#nombre-usuario");
+    const $err = h.querySelector("#error-usuario");
+    $n.oninput = () => { e.nombre = $n.value; refrescar(); };
+    h.querySelector("#foto").onchange = async ev => {
+      const f = ev.target.files[0];
+      if (!f) return;
+      try { e.foto = await leerFoto(f); refrescar(); }
+      catch (er) { $err.textContent = er.message; $err.hidden = false; }
+    };
+    h.querySelector("#quitar-foto").onclick = () => { e.foto = null; refrescar(); };
+    h.querySelectorAll("[data-color]").forEach(b => b.onclick = () => { e.color = b.dataset.color; refrescar(); });
+    h.querySelectorAll("[data-emoji]").forEach(b => b.onclick = () => { e.emoji = b.dataset.emoji; refrescar(); });
+    const guardarUsuario = () => {
+      const nombre = $n.value.trim();
+      if (!nombre) { $err.textContent = "Falta el nombre."; $err.hidden = false; return; }
+      const otro = usuario(nombre);
+      if (otro && otro !== u) { $err.textContent = "Ya hay un usuario con ese nombre."; $err.hidden = false; return; }
+      if (u) {
+        if (u.nombre !== nombre) renombrar(u.nombre, nombre);
+        Object.assign(u, { nombre, foto: e.foto, emoji: e.emoji, color: e.color });
+      } else datos.usuarios.push({ id: id(), nombre, foto: e.foto, emoji: e.emoji, color: e.color });
+      try { guardar(); } catch (er) { /* sin lugar: igual queda en memoria */ }
+      h.close();
+      usuarios();
+    };
+    h.querySelector("#form-usuario").onsubmit = ev => { ev.preventDefault(); guardarUsuario(); };
+    h.querySelector("#guardar-usuario").onclick = guardarUsuario;
+    h.querySelector("#borrar-usuario")?.addEventListener("click", async () => {
+      h.close();
+      if (!await confirmar({
+        titulo: `¿Borrar a ${u.nombre}?`, texto: "Las partidas ya jugadas quedan en el historial con su nombre.",
+        aceptar: "Borrar usuario", peligro: true,
+      })) return usuarios();
+      datos.usuarios = datos.usuarios.filter(x => x !== u);
+      guardar();
+      usuarios();
+    });
+  });
+}
+
 // ------------------------------------------------------------------ reglas
 function reglas(juego) {
   const j = JUEGOS[juego] || JUEGOS.generala;
@@ -772,5 +934,12 @@ function reglas(juego) {
 // ------------------------------------------------------------------ arranque
 // Partidas guardadas antes de que existiera config (versión 1, solo Generala).
 if (datos.partida && !datos.partida.config) datos.partida.config = {};
+// Antes de los usuarios: se crean con los nombres que ya jugaron.
+if (!datos.usuarios) {
+  datos.usuarios = [];
+  const nombres = [...datos.recientes, ...datos.historial.flatMap(h => h.jugadores), ...(datos.partida?.jugadores || [])];
+  for (const n of nombres) if (!usuario(n)) crearUsuario(n);
+  guardar();
+}
 mostrar();
 if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catch(() => {});

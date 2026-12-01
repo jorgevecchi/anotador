@@ -8,7 +8,7 @@
 // `validar(valor, contexto)` devuelve un texto de error o null.
 
 function opcionesNumero(n) {
-  return () => [1, 2, 3, 4, 5].map(k => ({ v: n * k, t: `${n * k}`, d: k === 1 ? "1 dado" : `${k} dados` }));
+  return () => [1, 2, 3, 4, 5].map(k => ({ v: n * k, t: `${n * k}`, d: `${k} × ${n}` }));
 }
 
 function opcionesJuego(normal, servido, palabra) {
