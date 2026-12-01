@@ -148,10 +148,18 @@ th.con-avatar span:last-child { display: block; overflow: hidden; text-overflow:
 .lista li .avatar { flex: none; margin-right: 4px; }
 .lista li span.chico { flex: none; padding-right: 4px; }
 .lista.usuarios li { cursor: pointer; padding: 8px 14px; gap: 10px; }
-.con-avatares { display: flex; align-items: center; justify-content: space-between; }
-.pila { display: flex; }
+.avatar.sticker { object-fit: contain; }
+.con-avatares { position: relative; }
+.pila { display: flex; position: absolute; right: 14px; top: 50%; transform: translateY(-50%); }
 .pila .avatar { margin-left: -8px; border: 2px solid var(--superficie); }
 .editor-avatar { display: flex; justify-content: center; margin: 4px 0 10px; }
+.pegar {
+  min-height: 52px; margin: 0 0 10px; padding: 14px; border: 2px dashed var(--borde); border-radius: 12px;
+  text-align: center; color: var(--texto-2); font-size: 15px; outline: none; -webkit-user-select: text; user-select: text;
+}
+.pegar:empty::before { content: attr(data-ayuda); }
+.pegar:focus { border-color: var(--primario); }
+.pegar img { max-height: 40px; }
 .fila-botones { display: flex; gap: 8px; justify-content: center; }
 .fila-botones .boton { width: auto; margin: 0 0 10px; display: inline-flex; align-items: center; cursor: pointer; }
 .color { width: 38px; height: 38px; border-radius: 50%; border: 3px solid transparent; cursor: pointer; }

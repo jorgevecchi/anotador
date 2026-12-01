@@ -53,9 +53,14 @@ function crearUsuario(nombre) {
   return u;
 }
 
+// Foto: recortada redonda. Sticker: entero (con transparencia) sobre el color del usuario.
+const imagenAvatar = (x, tam) => x.sticker
+  ? `<img class="avatar ${tam} sticker" src="${x.foto}" style="background:${x.color}" alt="">`
+  : `<img class="avatar ${tam}" src="${x.foto}" alt="">`;
+
 function avatar(nombre, tam = "") {
   const u = usuario(nombre);
-  if (u && u.foto) return `<img class="avatar ${tam}" src="${u.foto}" alt="">`;
+  if (u && u.foto) return imagenAvatar(u, tam);
   const color = u ? u.color : "#5d6b64";
   const dentro = u && u.emoji ? u.emoji : esc(String(nombre).trim().charAt(0).toUpperCase() || "?");
   return `<span class="avatar ${tam} ${u && u.emoji ? "con-emoji" : ""}" style="background:${color}">${dentro}</span>`;
@@ -74,18 +79,38 @@ function renombrar(viejo, nuevo) {
   cambiar(datos.recientes);
 }
 
-// Achica la foto a un cuadrado de 160 px (para que entre en el teléfono sin ocupar lugar).
-function leerFoto(archivo) {
+// Achica la imagen a un cuadrado de 160 px (para que entre en el teléfono sin ocupar lugar).
+// Foto: recorta al centro y va en JPEG. Sticker: entra completo y va en PNG (conserva la transparencia).
+function leerFoto(archivo, sticker = false) {
   return new Promise((res, rej) => {
     const url = URL.createObjectURL(archivo);
     const img = new Image();
     img.onload = () => {
-      const lado = Math.min(img.width, img.height);
       const c = document.createElement("canvas");
       c.width = c.height = 160;
-      c.getContext("2d").drawImage(img, (img.width - lado) / 2, (img.height - lado) / 2, lado, lado, 0, 0, 160, 160);
+      const g = c.getContext("2d");
+      if (sticker) {
+        // Recorta el borde transparente para que el dibujo llene el círculo.
+        const t = document.createElement("canvas");
+        const k0 = Math.min(1, 512 / Math.max(img.width, img.height));
+        t.width = Math.round(img.width * k0); t.height = Math.round(img.height * k0);
+        const tg = t.getContext("2d");
+        tg.drawImage(img, 0, 0, t.width, t.height);
+        const px = tg.getImageData(0, 0, t.width, t.height).data;
+        let x0 = t.width, y0 = t.height, x1 = -1, y1 = -1;
+        for (let y = 0; y < t.height; y++) for (let x = 0; x < t.width; x++) {
+          if (px[(y * t.width + x) * 4 + 3] > 16) { if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; }
+        }
+        if (x1 < 0) { x0 = 0; y0 = 0; x1 = t.width - 1; y1 = t.height - 1; }
+        const bw = x1 - x0 + 1, bh = y1 - y0 + 1;
+        const k = 116 / Math.max(bw, bh); // deja margen para que entre en el círculo
+        g.drawImage(t, x0, y0, bw, bh, (160 - bw * k) / 2, (160 - bh * k) / 2, bw * k, bh * k);
+      } else {
+        const lado = Math.min(img.width, img.height);
+        g.drawImage(img, (img.width - lado) / 2, (img.height - lado) / 2, lado, lado, 0, 0, 160, 160);
+      }
       URL.revokeObjectURL(url);
-      res(c.toDataURL("image/jpeg", 0.82));
+      res(sticker ? c.toDataURL("image/png") : c.toDataURL("image/jpeg", 0.82));
     };
     img.onerror = () => { URL.revokeObjectURL(url); rej(new Error("No se pudo leer la foto")); };
     img.src = url;
@@ -847,9 +872,9 @@ function usuarios() {
 
 function editarUsuario(uid) {
   const u = datos.usuarios.find(x => x.id === uid);
-  const e = u ? { ...u } : { nombre: "", foto: null, emoji: "", color: COLORES[datos.usuarios.length % COLORES.length] };
+  const e = u ? { ...u } : { nombre: "", foto: null, sticker: false, emoji: "", color: COLORES[datos.usuarios.length % COLORES.length] };
   const vista = () => {
-    if (e.foto) return `<img class="avatar enorme" src="${e.foto}" alt="">`;
+    if (e.foto) return imagenAvatar(e, "enorme");
     const dentro = e.emoji || esc(e.nombre.trim().charAt(0).toUpperCase() || "?");
     return `<span class="avatar enorme ${e.emoji ? "con-emoji" : ""}" style="background:${e.color}">${dentro}</span>`;
   };
@@ -858,8 +883,10 @@ function editarUsuario(uid) {
     <div class="editor-avatar" id="vista">${vista()}</div>
     <div class="fila-botones">
       <label class="boton">📷 Foto<input type="file" accept="image/*" id="foto" hidden></label>
-      <button type="button" class="boton" id="quitar-foto" ${e.foto ? "" : "hidden"}>Quitar foto</button>
+      <button type="button" class="boton" id="quitar-foto" ${e.foto ? "" : "hidden"}>Quitar imagen</button>
     </div>
+    <div class="pegar" id="pegar" contenteditable="true" role="textbox" aria-label="Sticker o emoji del teclado"
+      data-ayuda="Tocá acá y elegí un sticker o un emoji del teclado (o pegalo)"></div>
     <form id="form-usuario" class="agregar">
       <input id="nombre-usuario" placeholder="Nombre" maxlength="20" autocomplete="off" value="${esc(e.nombre)}">
     </form>
@@ -888,10 +915,42 @@ function editarUsuario(uid) {
     h.querySelector("#foto").onchange = async ev => {
       const f = ev.target.files[0];
       if (!f) return;
-      try { e.foto = await leerFoto(f); refrescar(); }
+      try { e.foto = await leerFoto(f); e.sticker = false; refrescar(); }
       catch (er) { $err.textContent = er.message; $err.hidden = false; }
     };
-    h.querySelector("#quitar-foto").onclick = () => { e.foto = null; refrescar(); };
+    h.querySelector("#quitar-foto").onclick = () => { e.foto = null; e.sticker = false; refrescar(); };
+
+    // Stickers y emojis del teclado. Según el teclado, el sticker llega pegado como imagen
+    // (evento paste) o insertado como <img> dentro de la casilla.
+    const $pegar = h.querySelector("#pegar");
+    const usarSticker = async blob => {
+      try { e.foto = await leerFoto(blob, true); e.sticker = true; $err.hidden = true; refrescar(); }
+      catch (er) { $err.textContent = "No se pudo usar ese sticker."; $err.hidden = false; }
+    };
+    const usarTexto = texto => {
+      const partes = [...new Intl.Segmenter("es", { granularity: "grapheme" }).segment(texto)].map(s => s.segment);
+      const emoji = partes.find(s => /\p{Extended_Pictographic}/u.test(s));
+      if (emoji) { e.emoji = emoji; e.foto = null; e.sticker = false; refrescar(); }
+    };
+    $pegar.addEventListener("paste", ev => {
+      const item = [...(ev.clipboardData?.items || [])].find(i => i.type.startsWith("image/"));
+      ev.preventDefault();
+      if (item) usarSticker(item.getAsFile());
+      else usarTexto(ev.clipboardData?.getData("text") || "");
+    });
+    $pegar.addEventListener("drop", ev => {
+      const f = [...(ev.dataTransfer?.files || [])].find(x => x.type.startsWith("image/"));
+      if (f) { ev.preventDefault(); usarSticker(f); }
+    });
+    $pegar.addEventListener("input", async () => {
+      const img = $pegar.querySelector("img");
+      const texto = $pegar.textContent;
+      $pegar.innerHTML = "";
+      if (img && img.src) {
+        try { usarSticker(await (await fetch(img.src)).blob()); }
+        catch (er) { $err.textContent = "No se pudo usar ese sticker."; $err.hidden = false; }
+      } else if (texto) usarTexto(texto);
+    });
     h.querySelectorAll("[data-color]").forEach(b => b.onclick = () => { e.color = b.dataset.color; refrescar(); });
     h.querySelectorAll("[data-emoji]").forEach(b => b.onclick = () => { e.emoji = b.dataset.emoji; refrescar(); });
     const guardarUsuario = () => {
@@ -901,8 +960,8 @@ function editarUsuario(uid) {
       if (otro && otro !== u) { $err.textContent = "Ya hay un usuario con ese nombre."; $err.hidden = false; return; }
       if (u) {
         if (u.nombre !== nombre) renombrar(u.nombre, nombre);
-        Object.assign(u, { nombre, foto: e.foto, emoji: e.emoji, color: e.color });
-      } else datos.usuarios.push({ id: id(), nombre, foto: e.foto, emoji: e.emoji, color: e.color });
+        Object.assign(u, { nombre, foto: e.foto, sticker: !!e.sticker, emoji: e.emoji, color: e.color });
+      } else datos.usuarios.push({ id: id(), nombre, foto: e.foto, sticker: !!e.sticker, emoji: e.emoji, color: e.color });
       try { guardar(); } catch (er) { /* sin lugar: igual queda en memoria */ }
       h.close();
       usuarios();
@@ -991,6 +1050,7 @@ async function importar(texto) {
     .map(u => ({
       nombre: u.nombre.trim().slice(0, 20),
       foto: typeof u.foto === "string" && u.foto.startsWith("data:image/") ? u.foto : null,
+      sticker: !!u.sticker,
       emoji: typeof u.emoji === "string" ? u.emoji.slice(0, 8) : "",
       color: /^#[0-9a-f]{6}$/i.test(u.color) ? u.color : COLORES[0],
     }));
@@ -1016,7 +1076,7 @@ async function importar(texto) {
   datos.historial = [...datos.historial, ...partidas].sort((a, b) => (b.fin || "").localeCompare(a.fin || ""));
   datos.torneos = [...datos.torneos, ...torneos].sort((a, b) => (b.fin || "").localeCompare(a.fin || ""));
   for (const u of nuevos) datos.usuarios.push({ id: id(), ...u });
-  for (const u of actualizados) Object.assign(usuario(u.nombre), { foto: u.foto, emoji: u.emoji, color: u.color });
+  for (const u of actualizados) Object.assign(usuario(u.nombre), { foto: u.foto, sticker: u.sticker, emoji: u.emoji, color: u.color });
   // Los que jugaron en el otro teléfono también quedan como usuarios.
   for (const n of partidas.flatMap(h => h.jugadores)) if (!usuario(n)) crearUsuario(n);
   guardar();

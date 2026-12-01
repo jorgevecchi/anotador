@@ -1,6 +1,6 @@
 // Guarda la app en el teléfono para que ande sin internet.
 // Al cambiar cualquier archivo, subir VERSION para que los teléfonos bajen lo nuevo.
-const VERSION = "anotador-5";
+const VERSION = "anotador-7";
 const ARCHIVOS = ["./", "index.html", "estilos.css", "juegos.js", "app.js", "manifest.json",
   "iconos/icono-192.png", "iconos/icono-512.png", "iconos/apple-touch-icon.png"];
 
