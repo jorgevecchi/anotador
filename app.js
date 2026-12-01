@@ -20,7 +20,7 @@ const REGLAS_TORNEO = {
 
 // ------------------------------------------------------------------ datos
 function cargar() {
-  const base = { recientes: [], partida: null, historial: [], torneo: null, torneos: [], reglasTorneo: { ...REGLAS_TORNEO } };
+  const base = { recientes: [], partida: null, historial: [], torneo: null, torneos: [], reglasTorneo: { ...REGLAS_TORNEO }, ajustes: {} };
   try {
     const d = JSON.parse(localStorage.getItem(CLAVE));
     if (d) return { ...base, ...d, reglasTorneo: { ...REGLAS_TORNEO, ...d.reglasTorneo } };
@@ -38,15 +38,20 @@ const esc = s => String(s).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;"
 const id = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
 const fecha = iso => new Date(iso).toLocaleDateString("es-AR", { day: "2-digit", month: "2-digit", year: "2-digit" }) +
   " " + new Date(iso).toLocaleTimeString("es-AR", { hour: "2-digit", minute: "2-digit" });
-const num = x => (Number.isInteger(x) ? String(x) : x.toFixed(1).replace(".", ","));
+const num = x => (Number.isInteger(x) ? x.toLocaleString("es-AR") : x.toFixed(1).replace(".", ","));
 
+const porRondas = juego => JUEGOS[juego].tipo === "rondas";
+const configDe = juego => ({ ...JUEGOS[juego].config, ...(datos.ajustes[juego] || {}) });
+
+// ------------------------------------------------------------------ cuentas de una partida
 function puntajesDe(p, j) {
   const r = {};
   for (const c of JUEGOS[p.juego].categorias) r[c.id] = p.puntajes[c.id][j];
   return r;
 }
 
-function total(p, j) {
+function total(p, j, salvo = null) {
+  if (porRondas(p.juego)) return p.rondas.reduce((s, fila, r) => s + (r === salvo ? 0 : fila[j] || 0), 0);
   return JUEGOS[p.juego].categorias.reduce((s, c) => s + (p.puntajes[c.id][j] || 0), 0);
 }
 
@@ -54,21 +59,73 @@ function llenas(p, j) {
   return JUEGOS[p.juego].categorias.filter(c => p.puntajes[c.id][j] != null).length;
 }
 
+const rondaLlena = fila => fila.every(v => v != null);
+
 function completa(p) {
-  const n = JUEGOS[p.juego].categorias.length;
-  return p.jugadores.every((_, j) => llenas(p, j) === n);
+  if (!porRondas(p.juego)) {
+    const n = JUEGOS[p.juego].categorias.length;
+    return p.jugadores.every((_, j) => llenas(p, j) === n);
+  }
+  const c = p.config;
+  if (c.rondas) return p.rondas.length === c.rondas && p.rondas.every(rondaLlena);
+  const alguienLlego = p.jugadores.some((_, j) => total(p, j) >= c.meta);
+  if (c.cierre === "primero") return alguienLlego;
+  return alguienLlego && rondaLlena(p.rondas[p.rondas.length - 1]);
 }
 
-// El que tiene menos casilleros anotados; a igualdad, el primero en el orden.
+// A quién le toca. Categorías: el que tiene menos casilleros (a igualdad, el primero).
+// Rondas: el primer casillero vacío de la ronda en curso.
 function turno(p) {
-  let mejor = 0;
-  p.jugadores.forEach((_, j) => { if (llenas(p, j) < llenas(p, mejor)) mejor = j; });
-  return mejor;
+  if (!porRondas(p.juego)) {
+    let mejor = 0;
+    p.jugadores.forEach((_, j) => { if (llenas(p, j) < llenas(p, mejor)) mejor = j; });
+    return { r: null, j: mejor };
+  }
+  const r = p.rondas.findIndex(f => !rondaLlena(f));
+  if (r >= 0) return { r, j: p.rondas[r].findIndex(v => v == null) };
+  return { r: p.rondas.length, j: 0 };
+}
+
+function progreso(p) {
+  if (porRondas(p.juego)) {
+    const c = p.config;
+    if (c.rondas) return p.rondas.flat().filter(v => v != null).length / (c.rondas * p.jugadores.length);
+    return Math.min(1, Math.max(0, ...p.jugadores.map((_, j) => total(p, j))) / c.meta);
+  }
+  return p.jugadores.reduce((s, _, j) => s + llenas(p, j), 0) / (JUEGOS[p.juego].categorias.length * p.jugadores.length);
 }
 
 function ganadores(totales) {
   const max = Math.max(...totales);
   return totales.map((t, j) => (t === max ? j : -1)).filter(j => j >= 0);
+}
+
+// Planilla en HTML. Con `tu` resalta al que le toca y deja tocar los casilleros.
+function planillaHTML(p, tu = null) {
+  const totales = p.jugadores.map((_, j) => total(p, j));
+  const lider = Math.max(...totales) > 0 ? ganadores(totales) : [];
+  const col = j => (tu && j === tu.j ? "turno" : "");
+  const cab = `<th></th>${p.jugadores.map((n, j) => `<th class="${col(j)}">${esc(n)}</th>`).join("")}`;
+  const filaTotal = th => `<tr class="fila-total"><${th}>Total</${th}>${totales.map((s, j) =>
+    `<td class="${col(j)} ${lider.includes(j) ? "lider" : ""}">${num(s)}</td>`).join("")}</tr>`;
+  const celda = (v, attrs, cls) => `<td class="${cls} ${v === 0 ? "tachado" : ""}" ${tu ? attrs : ""}>${
+    v == null ? "" : v === 0 && !porRondas(p.juego) ? "✕" : num(v)}</td>`;
+
+  if (!porRondas(p.juego)) {
+    return `<div class="tablero"><table><thead><tr>${cab}</tr></thead>
+      <tbody>${JUEGOS[p.juego].categorias.map(c => `<tr><th>${esc(c.nombre)}</th>${p.jugadores.map((_, j) =>
+        celda(p.puntajes[c.id][j], `data-c="${c.id}" data-j="${j}"`, col(j))).join("")}</tr>`).join("")}</tbody>
+      <tfoot>${filaTotal("th")}</tfoot></table></div>`;
+  }
+  // Por rondas: el total arriba (con muchas rondas queda siempre a la vista).
+  const filas = Math.max(p.rondas.length, tu && tu.r != null ? tu.r + 1 : 0);
+  let cuerpo = "";
+  for (let r = 0; r < filas; r++) {
+    const fila = p.rondas[r] || p.jugadores.map(() => null);
+    cuerpo += `<tr><th>${r + 1}</th>${p.jugadores.map((_, j) => celda(fila[j], `data-r="${r}" data-j="${j}"`,
+      `${col(j)} ${tu && tu.r === r && tu.j === j ? "actual" : ""}`)).join("")}</tr>`;
+  }
+  return `<div class="tablero"><table><thead><tr>${cab}</tr>${filaTotal("th")}</thead><tbody>${cuerpo}</tbody></table></div>`;
 }
 
 // ------------------------------------------------------------------ torneos
@@ -149,7 +206,7 @@ function jugarTorneo() {
   const n = t.jugadores.length;
   // En cada partida empieza el siguiente jugador.
   const orden = [...t.jugadores.slice(k % n), ...t.jugadores.slice(0, k % n)];
-  empezar(t.juego, orden, { torneo: t.id, numero: k + 1 });
+  empezar(t.juego, orden, t.config || configDe(t.juego), { torneo: t.id, numero: k + 1 });
 }
 
 // ------------------------------------------------------------------ hoja (ventana de abajo)
@@ -213,8 +270,6 @@ function inicio() {
   encabezado("Anotador");
   const p = datos.partida;
   const t = datos.torneo;
-  const n = p ? JUEGOS[p.juego].categorias.length * p.jugadores.length : 0;
-  const hechas = p ? p.jugadores.reduce((s, _, j) => s + llenas(p, j), 0) : 0;
   $pantalla.innerHTML = `
     ${t ? `<button class="tarjeta destacada" data-ir="torneo">
       <span class="chico">Torneo en curso · ${esc(JUEGOS[t.juego].nombre)}</span>
@@ -225,7 +280,7 @@ function inicio() {
       <span class="chico">Continuar partida</span>
       <strong>${esc(JUEGOS[p.juego].nombre)}</strong>
       <span>${p.jugadores.map(esc).join(" · ")}</span>
-      <span class="progreso"><span style="width:${Math.round(hechas / n * 100)}%"></span></span>
+      <span class="progreso"><span style="width:${Math.round(progreso(p) * 100)}%"></span></span>
     </button>` : ""}
     <button class="boton primario grande" data-ir="nueva">Nueva partida</button>
     <button class="boton grande" data-ir="nueva/torneo">Nuevo torneo</button>
@@ -239,24 +294,35 @@ function inicio() {
 // ------------------------------------------------------------------ nueva partida / nuevo torneo
 let borrador = null;
 
-function paso(campo, valor, texto, { min = 0, max = 99 } = {}) {
+function paso(grupo, campo, valor, texto, { min = 0, max = 99, paso: salto = 1, formato = null } = {}) {
+  const ver = campo === "partidas" && !valor ? "∞" : formato ? formato(valor) : valor;
   return `<div class="ajuste"><span>${texto}</span>
-    <div class="paso" data-campo="${campo}" data-min="${min}" data-max="${max}">
+    <div class="paso" data-grupo="${grupo}" data-campo="${campo}" data-min="${min}" data-max="${max}" data-salto="${salto}">
       <button type="button" data-d="-1" aria-label="Menos">−</button>
-      <strong>${campo === "partidas" && !valor ? "∞" : valor}</strong>
+      <strong>${ver}</strong>
       <button type="button" data-d="1" aria-label="Más">+</button>
     </div></div>`;
 }
 
-function opcion(campo, valor, opciones) {
+function opcion(grupo, campo, valor, opciones) {
   return `<div class="chips">${opciones.map(([v, t]) =>
-    `<button type="button" class="chip ${v === valor ? "elegido" : ""}" data-campo="${campo}" data-valor="${v}">${t}</button>`).join("")}</div>`;
+    `<button type="button" class="chip ${v === valor ? "elegido" : ""}" data-grupo="${grupo}" data-campo="${campo}"
+      data-valor="${v}" data-numero="${typeof v === "number"}">${t}</button>`).join("")}</div>`;
+}
+
+function ajustesHTML(juego, config) {
+  const a = JUEGOS[juego].ajustes || [];
+  if (!a.length) return "";
+  return `<h2 class="seccion">Opciones de ${esc(JUEGOS[juego].nombre)}</h2><div class="ajustes">${a.map(x => x.tipo === "paso"
+    ? paso("config", x.campo, config[x.campo], esc(x.texto), x)
+    : `<div class="ajuste columna"><span>${esc(x.texto)}</span>${opcion("config", x.campo, config[x.campo], x.opciones)}</div>`).join("")}</div>`;
 }
 
 function nueva(modo) {
   const esTorneo = modo === "torneo";
   if (!borrador || borrador.torneo !== esTorneo) {
-    borrador = { torneo: esTorneo, juego: Object.keys(JUEGOS)[0], jugadores: [], reglas: { ...datos.reglasTorneo } };
+    const juego = datos.partida?.juego || Object.keys(JUEGOS)[0];
+    borrador = { torneo: esTorneo, juego, jugadores: [], reglas: { ...datos.reglasTorneo }, config: configDe(juego) };
   }
   encabezado(esTorneo ? "Nuevo torneo" : "Nueva partida", { volver: "" });
   const b = borrador;
@@ -277,22 +343,24 @@ function nueva(modo) {
       <button class="boton">Agregar</button>
     </form>
     ${sugeridos.length ? `<div class="chips">${sugeridos.map(n => `<button class="chip" data-reciente="${esc(n)}">+ ${esc(n)}</button>`).join("")}</div>` : ""}
+    ${ajustesHTML(b.juego, b.config)}
     ${esTorneo ? `
       <h2 class="seccion">Reglas del torneo</h2>
       <div class="ajustes">
-        ${paso("partidas", r.partidas, "Cantidad de partidas <small>(∞ = sin límite)</small>", { min: 0, max: 50 })}
-        ${paso("ganador", r.ganador, "Puntos al ganador de cada partida")}
-        ${paso("segundo", r.segundo, "Puntos al segundo de cada partida")}
-        ${paso("bonus", r.bonus, "Puntos extra al que más suma en la general")}
+        ${paso("reglas", "partidas", r.partidas, "Cantidad de partidas <small>(∞ = sin límite)</small>", { min: 0, max: 50 })}
+        ${paso("reglas", "ganador", r.ganador, "Puntos al ganador de cada partida")}
+        ${paso("reglas", "segundo", r.segundo, "Puntos al segundo de cada partida")}
+        ${paso("reglas", "bonus", r.bonus, "Puntos extra al que más suma en la general")}
         <div class="ajuste columna"><span>Si empatan una partida (o la general)</span>
-          ${opcion("empate", r.empate, [["todos", "Todos suman completo"], ["reparte", "Se reparten"]])}</div>
+          ${opcion("reglas", "empate", r.empate, [["todos", "Todos suman completo"], ["reparte", "Se reparten"]])}</div>
         <div class="ajuste columna"><span>Si al final empatan en puntos</span>
-          ${opcion("desempate", r.desempate, [["general", "Gana el que más sumó"], ["compartido", "Campeones compartidos"]])}</div>
+          ${opcion("reglas", "desempate", r.desempate, [["general", "Gana el que más sumó"], ["compartido", "Campeones compartidos"]])}</div>
       </div>` : ""}
     <button id="empezar" class="boton primario grande" ${b.jugadores.length >= (esTorneo ? 2 : 1) ? "" : "disabled"}>
       ${esTorneo ? "Empezar torneo" : "Empezar"}</button>`;
 
   const otra = () => nueva(modo);
+  const grupo = g => (g === "reglas" ? r : b.config);
   const agregar = nombre => {
     nombre = nombre.trim();
     if (!nombre || b.jugadores.some(n => n.toLowerCase() === nombre.toLowerCase())) return;
@@ -300,7 +368,9 @@ function nueva(modo) {
     b.jugadores.push(nombre);
     otra();
   };
-  $pantalla.querySelectorAll("[data-juego]").forEach(x => x.onclick = () => { b.juego = x.dataset.juego; otra(); });
+  $pantalla.querySelectorAll("[data-juego]").forEach(x => x.onclick = () => {
+    b.juego = x.dataset.juego; b.config = configDe(b.juego); otra();
+  });
   $pantalla.querySelectorAll("[data-reciente]").forEach(x => x.onclick = () => agregar(x.dataset.reciente));
   $pantalla.querySelectorAll("[data-quitar]").forEach(x => x.onclick = () => { b.jugadores.splice(+x.dataset.quitar, 1); otra(); });
   $pantalla.querySelectorAll("[data-subir]").forEach(x => x.onclick = () => {
@@ -310,17 +380,22 @@ function nueva(modo) {
   });
   $pantalla.querySelectorAll(".paso button").forEach(x => x.onclick = () => {
     const p = x.closest(".paso");
+    const g = grupo(p.dataset.grupo);
     const c = p.dataset.campo;
-    r[c] = Math.min(+p.dataset.max, Math.max(+p.dataset.min, r[c] + +x.dataset.d));
+    g[c] = Math.min(+p.dataset.max, Math.max(+p.dataset.min, g[c] + x.dataset.d * p.dataset.salto));
     otra();
   });
-  $pantalla.querySelectorAll(".chip[data-campo]").forEach(x => x.onclick = () => { r[x.dataset.campo] = x.dataset.valor; otra(); });
+  $pantalla.querySelectorAll(".chip[data-campo]").forEach(x => x.onclick = () => {
+    grupo(x.dataset.grupo)[x.dataset.campo] = x.dataset.numero === "true" ? +x.dataset.valor : x.dataset.valor;
+    otra();
+  });
   document.getElementById("agregar").onsubmit = e => {
     e.preventDefault();
     agregar(document.getElementById("nombre").value);
     document.getElementById("nombre")?.focus();
   };
   document.getElementById("empezar").onclick = async () => {
+    datos.ajustes[b.juego] = { ...b.config };
     if (esTorneo) {
       if (datos.torneo && !await confirmar({
         titulo: "Hay un torneo en curso", texto: "Si empezás otro, el actual se da por terminado con las partidas jugadas.",
@@ -329,22 +404,30 @@ function nueva(modo) {
       if (!await pisarPartida("Si empezás el torneo, la partida sin terminar se pierde.")) return;
       if (datos.torneo) finalizarTorneo(datos.torneo);
       datos.reglasTorneo = { ...r };
-      datos.torneo = { id: id(), juego: b.juego, jugadores: [...b.jugadores], reglas: { ...r }, resultados: [], inicio: new Date().toISOString() };
+      datos.torneo = {
+        id: id(), juego: b.juego, jugadores: [...b.jugadores], reglas: { ...r }, config: { ...b.config },
+        resultados: [], inicio: new Date().toISOString(),
+      };
       datos.partida = null;
       borrador = null;
       jugarTorneo();
     } else {
       if (!await pisarPartida("Si empezás otra, la anterior se pierde.")) return;
-      empezar(b.juego, b.jugadores);
+      empezar(b.juego, b.jugadores, b.config);
       borrador = null;
     }
   };
 }
 
-function empezar(juego, jugadores, extra = {}) {
-  const puntajes = {};
-  for (const c of JUEGOS[juego].categorias) puntajes[c.id] = jugadores.map(() => null);
-  datos.partida = { id: id(), juego, jugadores: [...jugadores], puntajes, inicio: new Date().toISOString(), movimientos: [], ...extra };
+function empezar(juego, jugadores, config = {}, extra = {}) {
+  const p = { id: id(), juego, jugadores: [...jugadores], config: { ...config }, inicio: new Date().toISOString(), movimientos: [], ...extra };
+  const vacia = () => jugadores.map(() => null);
+  if (porRondas(juego)) p.rondas = Array.from({ length: config.rondas || 1 }, vacia);
+  else {
+    p.puntajes = {};
+    for (const c of JUEGOS[juego].categorias) p.puntajes[c.id] = vacia();
+  }
+  datos.partida = p;
   datos.recientes = [...jugadores, ...datos.recientes.filter(n => !jugadores.includes(n))].slice(0, 20);
   guardar();
   ir("partida");
@@ -362,22 +445,16 @@ function pantallaPartida() {
                <button class="icono" id="ver-reglas" aria-label="Reglas">?</button>`,
   });
   const tu = turno(p);
-  const totales = p.jugadores.map((_, j) => total(p, j));
-  const lider = Math.max(...totales) > 0 ? ganadores(totales) : [];
-  $pantalla.innerHTML = `
-    <div class="tablero"><table>
-      <thead><tr><th></th>${p.jugadores.map((n, j) =>
-        `<th class="${j === tu ? "turno" : ""}">${esc(n)}</th>`).join("")}</tr></thead>
-      <tbody>${juego.categorias.map(c => `<tr><th>${esc(c.nombre)}</th>${p.jugadores.map((_, j) => {
-        const v = p.puntajes[c.id][j];
-        return `<td class="${j === tu ? "turno" : ""} ${v === 0 ? "tachado" : ""}" data-c="${c.id}" data-j="${j}">${v == null ? "" : v === 0 ? "✕" : v}</td>`;
-      }).join("")}</tr>`).join("")}</tbody>
-      <tfoot><tr><th>Total</th>${totales.map((s, j) =>
-        `<td class="${j === tu ? "turno" : ""} ${lider.includes(j) ? "lider" : ""}">${s}</td>`).join("")}</tr></tfoot>
-    </table></div>
-    <p class="ayuda">Le toca a <strong>${esc(p.jugadores[tu])}</strong>. Tocá un casillero para anotar.</p>`;
+  const rondas = porRondas(p.juego);
+  const c = p.config || {};
+  let ayuda = `Le toca a <strong>${esc(p.jugadores[tu.j])}</strong>`;
+  if (rondas) ayuda += c.rondas ? ` · ronda ${tu.r + 1} de ${c.rondas}` : ` · meta ${num(c.meta)}`;
+  $pantalla.innerHTML = `${planillaHTML(p, tu)}<p class="ayuda">${ayuda}. Tocá un casillero para anotar.</p>`;
 
-  $pantalla.querySelectorAll("td[data-c]").forEach(td => td.onclick = () => anotar(td.dataset.c, +td.dataset.j));
+  $pantalla.querySelectorAll("td[data-j]").forEach(td => td.onclick = () => rondas
+    ? anotarRonda(+td.dataset.r, +td.dataset.j)
+    : anotar(td.dataset.c, +td.dataset.j));
+  $pantalla.querySelector("td.actual")?.scrollIntoView({ block: "nearest" });
   document.getElementById("deshacer").onclick = deshacer;
   document.getElementById("ver-reglas").onclick = () => ir(`reglas/${p.juego}`);
 }
@@ -400,25 +477,84 @@ function anotar(cat, j) {
     </div>`, h => {
     h.querySelectorAll("[data-v]").forEach(b => b.onclick = () => {
       h.close();
-      poner(cat, j, b.dataset.v === "borrar" ? null : +b.dataset.v);
+      poner({ cat, j }, b.dataset.v === "borrar" ? null : +b.dataset.v);
     });
   });
 }
 
-function poner(cat, j, valor) {
+// Casillero de un juego por rondas: número libre (con validación del juego).
+function anotarRonda(r, j) {
   const p = datos.partida;
-  p.movimientos.push({ cat, j, antes: p.puntajes[cat][j] });
-  p.puntajes[cat][j] = valor;
+  const juego = JUEGOS[p.juego];
+  const actual = p.rondas[r]?.[j] ?? null;
+  const tu = turno(p);
+  const esElTurno = tu.r === r && tu.j === j;
+  abrirHoja(`
+    <h2>${esc(p.jugadores[j])} · ronda ${r + 1}</h2>
+    <p class="chico">Lleva ${num(total(p, j, r))}${p.config.meta ? ` de ${num(p.config.meta)}` : ""}</p>
+    <form id="form-ronda" class="numero">
+      ${juego.negativos ? `<button type="button" class="boton signo" id="signo" aria-label="Cambiar signo">±</button>` : ""}
+      <input id="valor" type="text" inputmode="numeric" pattern="-?[0-9]*" autocomplete="off" enterkeyhint="done"
+        value="${actual ?? ""}" placeholder="0">
+      <button class="boton primario">Anotar</button>
+    </form>
+    <p id="error" class="error" hidden></p>
+    ${juego.rapidos ? `<div class="chips rapidos">${juego.rapidos.map(v => `<button type="button" class="chip" data-rapido="${v}">${v ? "+" + num(v) : "0 · nada"}</button>`).join("")}</div>` : ""}
+    <div class="botones">
+      ${actual != null ? `<button class="boton" id="borrar-valor">Borrar</button>` : ""}
+      <button class="boton" data-cerrar>Cancelar</button>
+    </div>`, h => {
+    const $v = h.querySelector("#valor");
+    const $e = h.querySelector("#error");
+    const anotarValor = v => {
+      const err = juego.validar(v, { antes: total(p, j, r), config: p.config });
+      if (err) { $e.textContent = err; $e.hidden = false; return; }
+      h.close();
+      poner({ r, j }, v, esElTurno);
+    };
+    h.querySelector("#form-ronda").onsubmit = e => {
+      e.preventDefault();
+      const txt = $v.value.trim().replace(/\./g, "");
+      if (!/^-?\d+$/.test(txt)) { $e.textContent = "Escribí un número."; $e.hidden = false; return; }
+      anotarValor(parseInt(txt, 10));
+    };
+    h.querySelector("#signo")?.addEventListener("click", () => {
+      $v.value = $v.value.startsWith("-") ? $v.value.slice(1) : "-" + $v.value;
+      $v.focus();
+    });
+    h.querySelectorAll("[data-rapido]").forEach(b => b.onclick = () => anotarValor(+b.dataset.rapido));
+    h.querySelector("#borrar-valor")?.addEventListener("click", () => { h.close(); poner({ r, j }, null); });
+    $v.focus();
+  });
+}
+
+function poner(donde, valor, seguir = false) {
+  const p = datos.partida;
+  if (donde.cat) {
+    p.movimientos.push({ cat: donde.cat, j: donde.j, antes: p.puntajes[donde.cat][donde.j] });
+    p.puntajes[donde.cat][donde.j] = valor;
+  } else {
+    while (p.rondas.length <= donde.r) p.rondas.push(p.jugadores.map(() => null));
+    p.movimientos.push({ r: donde.r, j: donde.j, antes: p.rondas[donde.r][donde.j] });
+    p.rondas[donde.r][donde.j] = valor;
+  }
   guardar();
-  if (completa(p)) terminar();
-  else pantallaPartida();
+  if (completa(p)) return terminar();
+  pantallaPartida();
+  // Al anotar el turno de alguien, se abre directo el del siguiente.
+  if (seguir) { const tu = turno(p); anotarRonda(tu.r, tu.j); }
 }
 
 function deshacer() {
   const p = datos.partida;
   const m = p.movimientos.pop();
   if (!m) return;
-  p.puntajes[m.cat][m.j] = m.antes;
+  if (m.cat) p.puntajes[m.cat][m.j] = m.antes;
+  else {
+    p.rondas[m.r][m.j] = m.antes;
+    // En los juegos de rondas libres, una ronda que quedó vacía al final se saca.
+    while (!p.config.rondas && p.rondas.length > 1 && p.rondas[p.rondas.length - 1].every(v => v == null)) p.rondas.pop();
+  }
   guardar();
   pantallaPartida();
 }
@@ -447,7 +583,7 @@ function terminar() {
 function textoResultado(h) {
   const orden = h.jugadores.map((n, j) => [n, h.totales[j]]).sort((a, b) => b[1] - a[1]);
   return `${JUEGOS[h.juego].nombre} · ${fecha(h.fin)}\n` +
-    orden.map(([n, t], i) => `${i + 1}. ${n}: ${t}`).join("\n");
+    orden.map(([n, t], i) => `${i + 1}. ${n}: ${num(t)}`).join("\n");
 }
 
 function resultado(hid) {
@@ -466,9 +602,9 @@ function resultado(hid) {
     <div class="ganador">
       <div class="trofeo">🏆</div>
       <strong>${nombresGanadores.map(esc).join(" y ")}</strong>
-      <span>${nombresGanadores.length > 1 ? "empataron" : "ganó"} con ${h.totales[h.ganadores[0]]} puntos</span>
+      <span>${nombresGanadores.length > 1 ? "empataron" : "ganó"} con ${num(h.totales[h.ganadores[0]])} puntos</span>
     </div>
-    <ol class="lista posiciones">${orden.map(o => `<li class="${o.gana ? "gana" : ""}"><span>${esc(o.n)}</span><strong>${o.t}</strong></li>`).join("")}</ol>
+    <ol class="lista posiciones">${orden.map(o => `<li class="${o.gana ? "gana" : ""}"><span>${esc(o.n)}</span><strong>${num(o.t)}</strong></li>`).join("")}</ol>
     <p class="chico centro">${esc(JUEGOS[h.juego].nombre)} · ${fecha(h.fin)}</p>
     ${principal}
     <button class="boton grande" id="compartir">Compartir</button>
@@ -480,11 +616,12 @@ function resultado(hid) {
   document.getElementById("revancha")?.addEventListener("click", async () => {
     if (!await pisarPartida("Si empezás la revancha, la otra se pierde.")) return;
     // En la revancha empieza el que era segundo; el primero pasa al final.
-    empezar(h.juego, [...h.jugadores.slice(1), h.jugadores[0]]);
+    empezar(h.juego, [...h.jugadores.slice(1), h.jugadores[0]], h.partida.config || configDe(h.juego));
   });
   document.getElementById("siguiente")?.addEventListener("click", jugarTorneo);
   document.getElementById("compartir").onclick = () => compartir(textoResultado(h));
-  document.getElementById("tablero").onclick = () => verPlanilla(h);
+  document.getElementById("tablero").onclick = () => abrirHoja(`<h2>Planilla</h2>${planillaHTML(h.partida)}
+    <div class="botones"><button class="boton" data-cerrar>Cerrar</button></div>`);
   document.getElementById("corregir").onclick = async () => {
     if (t) {
       if (datos.torneo && datos.torneo.id !== t.id) return avisar("Hay otro torneo en curso", "Para corregir una partida de este torneo, primero terminá el otro.");
@@ -515,24 +652,11 @@ function resultado(hid) {
   };
 }
 
-function verPlanilla(h) {
-  const p = h.partida;
-  const juego = JUEGOS[p.juego];
-  abrirHoja(`<h2>Planilla</h2><div class="tablero"><table>
-    <thead><tr><th></th>${p.jugadores.map(n => `<th>${esc(n)}</th>`).join("")}</tr></thead>
-    <tbody>${juego.categorias.map(c => `<tr><th>${esc(c.nombre)}</th>${p.jugadores.map((_, j) => {
-      const v = p.puntajes[c.id][j];
-      return `<td class="${v === 0 ? "tachado" : ""}">${v === 0 ? "✕" : v ?? ""}</td>`;
-    }).join("")}</tr>`).join("")}</tbody>
-    <tfoot><tr><th>Total</th>${h.totales.map(t => `<td>${t}</td>`).join("")}</tr></tfoot>
-  </table></div><div class="botones"><button class="boton" data-cerrar>Cerrar</button></div>`);
-}
-
 // ------------------------------------------------------------------ torneo
 function textoTorneo(t, tabla) {
   return `🏆 Torneo de ${JUEGOS[t.juego].nombre} (${textoPartidas(t)})\n` +
     (t.fin ? `Ganó: ${tabla.campeones.join(" y ")}\n` : "") +
-    tabla.filas.map((f, i) => `${i + 1}. ${f.nombre}: ${num(f.puntos)} pts (general ${f.general})`).join("\n");
+    tabla.filas.map((f, i) => `${i + 1}. ${f.nombre}: ${num(f.puntos)} pts (general ${num(f.general)})`).join("\n");
 }
 
 function pantallaTorneo(tid) {
@@ -552,7 +676,7 @@ function pantallaTorneo(tid) {
       <thead><tr><th></th><th>Pts</th><th>Ganó</th>${r.bonus ? "<th>Bonus</th>" : ""}<th>General</th></tr></thead>
       <tbody>${tabla.filas.map(f => `<tr class="${tabla.campeones.includes(f.nombre) ? "gana" : ""}">
         <th>${esc(f.nombre)}</th><td><strong>${num(f.puntos)}</strong></td><td>${f.ganadas}</td>
-        ${r.bonus ? `<td>${f.bonus ? "+" + num(f.bonus) : ""}</td>` : ""}<td>${f.general}</td></tr>`).join("")}</tbody>
+        ${r.bonus ? `<td>${f.bonus ? "+" + num(f.bonus) : ""}</td>` : ""}<td>${num(f.general)}</td></tr>`).join("")}</tbody>
     </table></div>
     ${enCurso ? `<button class="boton primario grande" id="jugar">${partidaEnJuego ? `Continuar partida ${datos.partida.numero}` :
       `Jugar partida ${t.resultados.length + 1}${r.partidas ? ` de ${r.partidas}` : ""}`}</button>` : ""}
@@ -562,7 +686,7 @@ function pantallaTorneo(tid) {
         <tbody>${t.resultados.map(res => {
           const max = Math.max(...t.jugadores.map(n => res.totales[n] ?? 0));
           return `<tr data-id="${res.id}"><th>${res.numero}</th>${t.jugadores.map(n =>
-            `<td class="${res.totales[n] === max ? "lider" : ""}">${res.totales[n] ?? ""}</td>`).join("")}</tr>`;
+            `<td class="${res.totales[n] === max ? "lider" : ""}">${res.totales[n] == null ? "" : num(res.totales[n])}</td>`).join("")}</tr>`;
         }).join("")}</tbody>
       </table></div>` : ""}
     <h2 class="seccion">Reglas</h2>
@@ -589,37 +713,48 @@ function pantallaTorneo(tid) {
 }
 
 // ------------------------------------------------------------------ historial
+let juegoHistorial = null;
+
 function historial() {
   encabezado("Historial", { volver: "" });
+  // Las estadísticas son por juego: los puntajes de juegos distintos no se comparan.
+  const jugados = [...new Set([...datos.historial.map(h => h.juego), ...datos.torneos.map(t => t.juego)])];
+  if (!jugados.includes(juegoHistorial)) juegoHistorial = jugados[0] || null;
+  const g = juegoHistorial;
+  const partidas = datos.historial.filter(h => h.juego === g);
+  const torneos = datos.torneos.filter(t => t.juego === g);
   const stats = {};
-  for (const h of datos.historial) {
+  for (const h of partidas) {
     h.jugadores.forEach((n, j) => {
-      const s = stats[n] ||= { jugadas: 0, ganadas: 0, suma: 0, mejor: 0, torneos: 0 };
+      const s = stats[n] ||= { jugadas: 0, ganadas: 0, suma: 0, mejor: -Infinity, torneos: 0 };
       s.jugadas++; s.suma += h.totales[j]; s.mejor = Math.max(s.mejor, h.totales[j]);
       if (h.ganadores.includes(j)) s.ganadas++;
     });
   }
-  for (const t of datos.torneos) for (const n of tablaTorneo(t).campeones) if (stats[n]) stats[n].torneos++;
-  const conTorneos = datos.torneos.length > 0;
+  for (const t of torneos) for (const n of tablaTorneo(t).campeones) if (stats[n]) stats[n].torneos++;
+  const conTorneos = torneos.length > 0;
   const filas = Object.entries(stats).sort((a, b) => b[1].torneos - a[1].torneos || b[1].ganadas - a[1].ganadas || b[1].jugadas - a[1].jugadas);
-  $pantalla.innerHTML = datos.historial.length || conTorneos ? `
-    <h2 class="seccion">Estadísticas</h2>
+  $pantalla.innerHTML = g ? `
+    ${jugados.length > 1 ? `<div class="chips">${jugados.map(k =>
+      `<button class="chip ${k === g ? "elegido" : ""}" data-filtro="${k}">${esc(JUEGOS[k].nombre)}</button>`).join("")}</div>` : ""}
+    ${filas.length ? `<h2 class="seccion">Estadísticas · ${esc(JUEGOS[g].nombre)}</h2>
     <div class="tablero"><table class="stats">
       <thead><tr><th></th>${conTorneos ? "<th>🏆</th>" : ""}<th>Ganó</th><th>Jugó</th><th>Prom.</th><th>Mejor</th></tr></thead>
       <tbody>${filas.map(([n, s]) => `<tr><th>${esc(n)}</th>${conTorneos ? `<td>${s.torneos}</td>` : ""}<td>${s.ganadas}</td><td>${s.jugadas}</td>
-        <td>${Math.round(s.suma / s.jugadas)}</td><td>${s.mejor}</td></tr>`).join("")}</tbody>
-    </table></div>
+        <td>${num(Math.round(s.suma / s.jugadas))}</td><td>${num(s.mejor)}</td></tr>`).join("")}</tbody>
+    </table></div>` : ""}
     ${conTorneos ? `<h2 class="seccion">Torneos</h2>
-      ${datos.torneos.map(t => `<button class="tarjeta" data-torneo="${t.id}">
+      ${torneos.map(t => `<button class="tarjeta" data-torneo="${t.id}">
         <span class="chico">${esc(JUEGOS[t.juego].nombre)} · ${fecha(t.fin)} · ${esc(textoPartidas(t))}</span>
         <strong>🏆 ${tablaTorneo(t).campeones.map(esc).join(" y ")}</strong>
         <span>${t.jugadores.map(esc).join(" · ")}</span></button>`).join("")}` : ""}
-    <h2 class="seccion">Partidas</h2>
-    ${datos.historial.map(h => `<button class="tarjeta" data-id="${h.id}">
+    ${partidas.length ? `<h2 class="seccion">Partidas</h2>
+    ${partidas.map(h => `<button class="tarjeta" data-id="${h.id}">
       <span class="chico">${esc(JUEGOS[h.juego].nombre)} · ${fecha(h.fin)}${h.partida.torneo ? ` · torneo, partida ${h.partida.numero}` : ""}</span>
-      <strong>${h.ganadores.map(j => esc(h.jugadores[j])).join(" y ")} · ${h.totales[h.ganadores[0]]}</strong>
-      <span>${h.jugadores.map((n, j) => `${esc(n)} ${h.totales[j]}`).join(" · ")}</span></button>`).join("")}`
+      <strong>${h.ganadores.map(j => esc(h.jugadores[j])).join(" y ")} · ${num(h.totales[h.ganadores[0]])}</strong>
+      <span>${h.jugadores.map((n, j) => `${esc(n)} ${num(h.totales[j])}`).join(" · ")}</span></button>`).join("")}` : ""}`
     : `<p class="vacio">Todavía no terminaron ninguna partida.</p>`;
+  $pantalla.querySelectorAll("[data-filtro]").forEach(b => b.onclick = () => { juegoHistorial = b.dataset.filtro; historial(); });
   $pantalla.querySelectorAll("[data-id]").forEach(b => b.onclick = () => ir(`resultado/${b.dataset.id}`));
   $pantalla.querySelectorAll("[data-torneo]").forEach(b => b.onclick = () => ir(`torneo/${b.dataset.torneo}`));
 }
@@ -627,10 +762,15 @@ function historial() {
 // ------------------------------------------------------------------ reglas
 function reglas(juego) {
   const j = JUEGOS[juego] || JUEGOS.generala;
-  encabezado(`Reglas · ${j.nombre}`, { volver: datos.partida && datos.partida.juego === juego ? "partida" : "" });
-  $pantalla.innerHTML = `<ul class="reglas">${j.reglas.map(r => `<li>${esc(r)}</li>`).join("")}</ul>`;
+  const p = datos.partida;
+  const enJuego = p && p.juego === juego;
+  encabezado(`Reglas · ${j.nombre}`, { volver: enJuego ? "partida" : "" });
+  const config = enJuego ? p.config : configDe(juego);
+  $pantalla.innerHTML = `<ul class="reglas">${j.reglas(config).map(r => `<li>${esc(r)}</li>`).join("")}</ul>`;
 }
 
 // ------------------------------------------------------------------ arranque
+// Partidas guardadas antes de que existiera config (versión 1, solo Generala).
+if (datos.partida && !datos.partida.config) datos.partida.config = {};
 mostrar();
 if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catch(() => {});
