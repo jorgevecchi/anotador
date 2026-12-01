@@ -312,7 +312,7 @@ function encabezado(titulo, { volver = null, acciones = "" } = {}) {
 function mostrar() {
   const [ruta, arg] = location.hash.replace(/^#\/?/, "").split("/");
   window.scrollTo(0, 0);
-  ({ "": inicio, nueva, partida: pantallaPartida, resultado, historial, reglas, torneo: pantallaTorneo, usuarios }[ruta] || inicio)(arg);
+  ({ "": inicio, nueva, partida: pantallaPartida, resultado, historial, reglas, torneo: pantallaTorneo, usuarios, datos: pantallaDatos }[ruta] || inicio)(arg);
 }
 
 window.addEventListener("hashchange", mostrar);
@@ -339,6 +339,7 @@ function inicio() {
     <button class="boton grande" data-ir="historial">Historial y estadísticas</button>
     <button class="boton grande con-avatares" data-ir="usuarios"><span>Usuarios</span>
       <span class="pila">${datos.usuarios.slice(0, 5).map(u => avatar(u.nombre, "chico")).join("")}</span></button>
+    <button class="boton grande" data-ir="datos">Pasar datos a otro teléfono</button>
     <h2 class="seccion">Juegos</h2>
     ${Object.entries(JUEGOS).map(([k, j]) => `
       <button class="tarjeta" data-ir="reglas/${k}"><strong>${esc(j.nombre)}</strong><span class="chico">${esc(j.descripcion)} · ver reglas</span></button>`).join("")}`;
@@ -919,6 +920,108 @@ function editarUsuario(uid) {
       usuarios();
     });
   });
+}
+
+// ------------------------------------------------------------------ pasar datos entre teléfonos
+// Exporta un archivo .json (partidas y torneos terminados; opcional, usuarios con fotos)
+// y lo importa sumando lo que falta. Nunca borra nada del teléfono que importa.
+let conUsuarios = true;
+
+function pantallaDatos() {
+  encabezado("Pasar datos", { volver: "" });
+  const fotos = datos.usuarios.filter(u => u.foto).length;
+  $pantalla.innerHTML = `
+    <h2 class="seccion">Exportar</h2>
+    <p class="chico">Arma un archivo con las partidas y los torneos terminados para mandarlo (por WhatsApp, por ejemplo) al otro teléfono.
+      Las partidas y torneos en curso no se pasan.</p>
+    <div class="ajustes">
+      <div class="ajuste"><span>Partidas y torneos <small>(${datos.historial.length} ${datos.historial.length === 1 ? "partida" : "partidas"}, ${datos.torneos.length} ${datos.torneos.length === 1 ? "torneo" : "torneos"})</small></span><strong>✓</strong></div>
+      <label class="ajuste"><span>Usuarios con sus fotos y avatares <small>(${datos.usuarios.length} ${datos.usuarios.length === 1 ? "usuario" : "usuarios"}, ${fotos} con foto)</small></span>
+        <input type="checkbox" id="con-usuarios" class="interruptor" ${conUsuarios ? "checked" : ""}></label>
+    </div>
+    <button class="boton primario grande" id="exportar">Exportar y compartir</button>
+    <h2 class="seccion">Importar</h2>
+    <p class="chico">Elegí el archivo que te mandaron. Se suma lo que falta; no se borra nada de este teléfono.</p>
+    <label class="boton grande centro">Elegir archivo<input type="file" id="archivo" accept=".json,application/json,text/plain" hidden></label>`;
+  document.getElementById("con-usuarios").onchange = e => { conUsuarios = e.target.checked; };
+  document.getElementById("exportar").onclick = exportar;
+  document.getElementById("archivo").onchange = async e => {
+    const f = e.target.files[0];
+    e.target.value = "";
+    if (f) importar(await f.text());
+  };
+}
+
+async function exportar() {
+  const paquete = {
+    app: "anotador", formato: 1, exportado: new Date().toISOString(),
+    historial: datos.historial, torneos: datos.torneos,
+    ...(conUsuarios ? { usuarios: datos.usuarios } : {}),
+  };
+  const hoy = new Date().toISOString().slice(0, 10);
+  const archivo = new File([JSON.stringify(paquete)], `anotador-${hoy}.json`, { type: "application/json" });
+  try {
+    if (navigator.canShare && navigator.canShare({ files: [archivo] })) {
+      await navigator.share({ files: [archivo], title: "Anotador", text: "Datos del Anotador" });
+      return;
+    }
+  } catch (e) {
+    if (e.name === "AbortError") return; // el usuario canceló
+  }
+  // Sin "compartir" (por ejemplo, en una computadora): se descarga.
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(archivo);
+  a.download = archivo.name;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+}
+
+async function importar(texto) {
+  let p;
+  try { p = JSON.parse(texto); } catch (e) { p = null; }
+  if (!p || p.app !== "anotador" || !Array.isArray(p.historial)) {
+    return avisar("Ese archivo no sirve", "No es un archivo exportado desde el Anotador.");
+  }
+  const valido = h => h && h.id && JUEGOS[h.juego] && Array.isArray(h.jugadores) && Array.isArray(h.totales) && h.partida;
+  const ids = new Set(datos.historial.map(h => h.id));
+  const partidas = p.historial.filter(h => valido(h) && !ids.has(h.id));
+  const idsT = new Set([...datos.torneos.map(t => t.id), datos.torneo?.id]);
+  const torneos = (p.torneos || []).filter(t => t && t.id && t.fin && JUEGOS[t.juego] && Array.isArray(t.resultados) && !idsT.has(t.id));
+  const users = (Array.isArray(p.usuarios) ? p.usuarios : []).filter(u => u && typeof u.nombre === "string" && u.nombre.trim())
+    .map(u => ({
+      nombre: u.nombre.trim().slice(0, 20),
+      foto: typeof u.foto === "string" && u.foto.startsWith("data:image/") ? u.foto : null,
+      emoji: typeof u.emoji === "string" ? u.emoji.slice(0, 8) : "",
+      color: /^#[0-9a-f]{6}$/i.test(u.color) ? u.color : COLORES[0],
+    }));
+  const nuevos = users.filter(u => !usuario(u.nombre));
+  // Solo se actualiza un usuario existente si en el archivo tiene foto o avatar (para no borrarle la foto de acá).
+  const actualizados = users.filter(u => {
+    const ya = usuario(u.nombre);
+    return ya && (u.foto || u.emoji) && (ya.foto !== u.foto || ya.emoji !== u.emoji || ya.color !== u.color);
+  });
+  if (!partidas.length && !torneos.length && !nuevos.length && !actualizados.length) {
+    return avisar("No hay nada nuevo", "Este teléfono ya tiene todo lo del archivo.");
+  }
+  const lineas = [
+    `${partidas.length} ${partidas.length === 1 ? "partida nueva" : "partidas nuevas"}`,
+    `${torneos.length} ${torneos.length === 1 ? "torneo nuevo" : "torneos nuevos"}`,
+  ];
+  if (users.length) lineas.push(`${nuevos.length} usuarios nuevos y ${actualizados.length} con foto o avatar actualizado`);
+  if (!await confirmar({
+    titulo: "¿Importar estos datos?",
+    texto: lineas.join(" · ") + ". Si un usuario ya existe con el mismo nombre, toma la foto y el avatar del archivo.",
+    aceptar: "Importar",
+  })) return;
+  datos.historial = [...datos.historial, ...partidas].sort((a, b) => (b.fin || "").localeCompare(a.fin || ""));
+  datos.torneos = [...datos.torneos, ...torneos].sort((a, b) => (b.fin || "").localeCompare(a.fin || ""));
+  for (const u of nuevos) datos.usuarios.push({ id: id(), ...u });
+  for (const u of actualizados) Object.assign(usuario(u.nombre), { foto: u.foto, emoji: u.emoji, color: u.color });
+  // Los que jugaron en el otro teléfono también quedan como usuarios.
+  for (const n of partidas.flatMap(h => h.jugadores)) if (!usuario(n)) crearUsuario(n);
+  guardar();
+  avisar("Listo", lineas.join(" · ") + ".");
+  pantallaDatos();
 }
 
 // ------------------------------------------------------------------ reglas

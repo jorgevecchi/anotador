@@ -160,6 +160,11 @@ th.con-avatar span:last-child { display: block; overflow: hidden; text-overflow:
 .emojis .chip:first-child { font-size: 15px; }
 .hoja h3.seccion { margin-top: 14px; }
 
+/* pasar datos */
+.interruptor { width: 24px; height: 24px; flex: none; accent-color: var(--primario); }
+label.boton { display: flex; align-items: center; justify-content: center; cursor: pointer; }
+label.ajuste { cursor: pointer; }
+
 /* juegos por rondas: total arriba, casillero en curso marcado */
 thead .fila-total th, thead .fila-total td {
   height: 40px; font-weight: 700; border-bottom: 2px solid var(--texto-2);
